@@ -299,6 +299,16 @@ function annuityPayment(balance, ratePct, months) {
  * debts: [{id, name, balance, rate, min}]
  */
 function avalanchePlan(debts, budget, startYm) {
+  return debtPlan(debts, budget, startYm, function (a, b) { return b.rate - a.rate || a.bal - b.bal; });
+}
+
+/** Снежный ком: остаток сверх минимумов идет на долг с наименьшим остатком (при равенстве выше ставка). Формат как у avalanchePlan. */
+function snowballPlan(debts, budget, startYm) {
+  return debtPlan(debts, budget, startYm, function (a, b) { return a.bal - b.bal || b.rate - a.rate; });
+}
+
+/** Общий расчет погашения: cmp задает порядок, в котором лишние деньги идут на долги. */
+function debtPlan(debts, budget, startYm, cmp) {
   var list = debts.map(function (d) { return { id: d.id, name: d.name, bal: +d.balance || 0, rate: +d.rate || 0, min: +d.min || 0, endYm: '' }; })
     .filter(function (d) { return d.bal > 0; });
   var rows = [], ym = startYm, interestTotal = 0;
@@ -310,7 +320,7 @@ function avalanchePlan(debts, budget, startYm) {
     var left = budget;
     var active = list.filter(function (d) { return d.bal > 0.01; });
     active.forEach(function (d) { var p = Math.min(d.min, d.bal, left); d.bal -= p; left -= p; row.pay[d.id] = p; });
-    active.slice().sort(function (a, b) { return b.rate - a.rate || a.bal - b.bal; }).forEach(function (d) {
+    active.slice().sort(cmp).forEach(function (d) {
       if (left <= 0) return;
       var p = Math.min(left, d.bal); d.bal -= p; left -= p; row.pay[d.id] = (row.pay[d.id] || 0) + p;
     });
@@ -521,3 +531,78 @@ function checkLoginWidget(login, botToken, nowSec, hmac, sha256, maxAgeSec) {
   return { ok: true, user: { id: +login.id, first_name: login.first_name } };
 }
 
+
+
+/** Безопасный калькулятор суммы: + - * /, скобки, запятая или точка. Без eval. Возвращает число (2 знака) или NaN. */
+function evalAmount(str) {
+  var s = String(str == null ? '' : str).replace(/[\s\u00a0]/g, '').replace(/,/g, '.');
+  if (!s) return NaN;
+  var pos = 0, bad = false;
+  function peek() { return s.charAt(pos); }
+  function num() {
+    var m = /^\d*\.?\d+|^\d+\.?/.exec(s.slice(pos));
+    if (!m) { bad = true; return NaN; }
+    pos += m[0].length; return parseFloat(m[0]);
+  }
+  function factor() {
+    var c = peek();
+    if (c === '-') { pos++; return -factor(); }
+    if (c === '(') { pos++; var v = expr(); if (peek() !== ')') { bad = true; return NaN; } pos++; return v; }
+    return num();
+  }
+  function term() {
+    var v = factor();
+    while (!bad && (peek() === '*' || peek() === '/')) {
+      var op = s.charAt(pos++), r = factor();
+      if (op === '*') v *= r; else { if (r === 0) { bad = true; return NaN; } v /= r; }
+    }
+    return v;
+  }
+  function expr() {
+    var v = term();
+    while (!bad && (peek() === '+' || peek() === '-')) {
+      var op = s.charAt(pos++), r = term();
+      v = op === '+' ? v + r : v - r;
+    }
+    return v;
+  }
+  var res = expr();
+  if (bad || pos !== s.length || !isFinite(res)) return NaN;
+  return round2(res);
+}
+
+/** Бюджет по категориям расхода за месяц ym: план, факт, остаток, прогноз и статус. */
+function categoryBudget(ops, categories, ym, today) {
+  var spent = {};
+  liveOps(ops).forEach(function (o) {
+    if (o.type === T_EXP && ymOf(o.date) === ym) spent[o.category] = (spent[o.category] || 0) + (+o.amount || 0);
+  });
+  var cur = ymOf(today), dim = daysInMonth(ym);
+  var passed = ym === cur ? Math.max(1, +String(today).slice(8, 10)) : dim;
+  var items = [], tp = 0, ts = 0, tf = 0;
+  categories.forEach(function (c) {
+    if (c.type !== T_EXP || c.active === false) return;
+    var plan = +c.plan || 0, sp = spent[c.name] || 0;
+    if (!plan && !sp) return;
+    var fc;
+    if (ym < cur) fc = sp;
+    else if (ym === cur) fc = c.group === G_FLEX ? sp / passed * dim : Math.max(sp, plan);
+    else fc = Math.max(sp, plan);
+    var status = (plan > 0 && sp > plan) ? 'over' : (plan > 0 && fc > plan) ? 'risk' : 'ok';
+    items.push({ name: c.name, icon: c.icon, group: c.group, plan: plan, spent: sp, left: plan - sp, pct: plan > 0 ? sp / plan : 0, forecast: fc, status: status });
+    tp += plan; ts += sp; tf += fc;
+  });
+  var rank = { over: 0, risk: 1, ok: 2 };
+  items.sort(function (a, b) { return rank[a.status] - rank[b.status] || b.spent - a.spent; });
+  return { items: items, plan: tp, spent: ts, forecast: tf };
+}
+
+/** Стадия дерева капитала по уровню: 1 росток, 2 саженец, 3 молодое дерево, 4 дерево, 5 могучее дерево. */
+function treeStage(level) {
+  var l = +level || 1;
+  if (l <= 2) return { stage: 1, name: 'Росток', nextLevel: 3 };
+  if (l <= 4) return { stage: 2, name: 'Саженец', nextLevel: 5 };
+  if (l <= 7) return { stage: 3, name: 'Молодое дерево', nextLevel: 8 };
+  if (l <= 11) return { stage: 4, name: 'Дерево', nextLevel: 12 };
+  return { stage: 5, name: 'Могучее дерево', nextLevel: 0 };
+}

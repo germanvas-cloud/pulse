@@ -17,10 +17,10 @@
   function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
   function theme() {
     var s = []; for (var i = 1; i <= 8; i++) s.push(css('--s' + i));
-    return { text: css('--text'), text2: css('--text-2'), muted: css('--muted'), line: css('--line'), surface: css('--surface'), surface2: css('--surface-2'),
+    return { text: css('--text'), text2: css('--text-2'), muted: css('--muted'), line: css('--line'), surface: css('--surface-solid'), surface2: css('--surface-2'),
       series: s, other: css('--other'), good: css('--good'), bad: css('--bad'), gold: css('--gold'), dark: document.documentElement.dataset.theme === 'dark' };
   }
-  var FONT = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif';
+  var FONT = 'Manrope, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif';
   function money(v) { return fmtMoney(v); }
   function base(t) {
     return {
